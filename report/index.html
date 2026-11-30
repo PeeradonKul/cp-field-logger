@@ -122,7 +122,9 @@
 
     <div class="card">
       <div class="toolbar">
+        <select id="tripFilter" title="กรองตามรอบ — ใช้กับตาราง กราฟ และทุกการ export"></select>
         <select id="assetFilter"></select>
+        <button class="btn" id="btnDaily">📋 Daily Report</button>
         <button class="btn teal" id="btnXlsx">⬇️ Export Excel รวม (.xlsx)</button>
         <button class="btn primary" id="btnAppendix">📄 Export Appendix (Word)</button>
         <button class="btn primary" id="btnAppendixPdf">🖨️ Export Appendix (PDF)</button>
@@ -141,6 +143,8 @@
         </table>
       </div>
     </div>
+
+    <div class="card" id="drPanel" style="display:none;"></div>
 
     <div class="card">
       <h3 id="chartTitle">On/Off Potential Profile</h3>
@@ -302,6 +306,9 @@ const FIELD_SCHEMAS = {
   ]
 };
 
+// every tab can have its trip (round) changed in the edit window
+Object.values(FIELD_SCHEMAS).forEach(s => s.push({ key:'trip', label:'Trip (รอบ)', type:'text' }));
+
 let editingRecordId = null;
 let editingPhotos = [];
 
@@ -406,6 +413,7 @@ document.getElementById('btnSaveEdit').addEventListener('click', async () => {
     updates[input.dataset.field] = v;
   });
   updates.hasPhotos = editingPhotos.length > 0;
+  if (updates.trip === '') updates.trip = null;
 
   try {
     await dbCloud.collection('cp_records').doc(editingRecordId).set(updates, { merge: true });
@@ -508,11 +516,35 @@ async function handleFiles(fileList){
   render();
 }
 
+/* ---------- Trip (round) filter: applies to the table, chart and EVERY export ---------- */
+const NO_TRIP = '__none__';
+function tripOf(r){ return r.trip || NO_TRIP; }
+function tripLabel(t){ return t === NO_TRIP ? 'ไม่ระบุรอบ' : t; }
+function getTripRecords(){
+  const f = document.getElementById('tripFilter').value;
+  const all = Array.from(merged.values());
+  return (!f || f === '__all__') ? all : all.filter(r => tripOf(r) === f);
+}
+function tripFileSuffix(){
+  const f = document.getElementById('tripFilter').value;
+  return (!f || f === '__all__') ? '' : '_' + String(tripLabel(f)).replace(/[^\w฀-๿]+/g, '_');
+}
+
 function render(){
-  const records = Array.from(merged.values()).sort((a,b) => (a.timestamp||'').localeCompare(b.timestamp||''));
-  document.getElementById('emptyMsg').style.display = records.length ? 'none' : 'block';
-  document.getElementById('resultsArea').style.display = records.length ? 'block' : 'none';
-  if (!records.length) return;
+  const everything = Array.from(merged.values());
+  document.getElementById('emptyMsg').style.display = everything.length ? 'none' : 'block';
+  document.getElementById('resultsArea').style.display = everything.length ? 'block' : 'none';
+  if (!everything.length) return;
+
+  const tripSel = document.getElementById('tripFilter');
+  const prevTrip = tripSel.value;
+  const tripNames = Array.from(new Set(everything.map(tripOf))).sort();
+  tripSel.innerHTML = '<option value="__all__">ทุกรอบ</option>' +
+    tripNames.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(tripLabel(t))}</option>`).join('');
+  tripSel.value = (prevTrip && (prevTrip === '__all__' || tripNames.includes(prevTrip))) ? prevTrip : '__all__';
+  tripSel.onchange = () => render();
+
+  const records = getTripRecords().sort((a,b) => (a.timestamp||'').localeCompare(b.timestamp||''));
 
   const people = new Set(records.map(r=>r.recordedBy).filter(Boolean));
   const assets = new Set(records.map(r=>r.asset).filter(Boolean));
@@ -639,7 +671,7 @@ function buildAssetSheet(title, rows){
 }
 
 document.getElementById('btnXlsx').addEventListener('click', () => {
-  const records = Array.from(merged.values());
+  const records = getTripRecords();
   const wb = XLSX.utils.book_new();
 
   // One sheet per asset, laid out like the original report's Table A1–A8 (merged headers, High/Low/IR Drop)
@@ -672,7 +704,7 @@ document.getElementById('btnXlsx').addEventListener('click', () => {
 
   // Raw Data sheet: every record from every tab, flattened
   const rawRows = records.map(r => ({
-    FormType: r.formType || 'test_station', RecordLabel: getRecordLabel(r),
+    Trip: r.trip || '', FormType: r.formType || 'test_station', RecordLabel: getRecordLabel(r),
     Asset: r.asset || '', KP: r.kp || '', Location: r.location || r.loc || '', PostType: r.postType || '',
     OnDC: r.onDC, OffDC: r.offDC,
     IRDrop: (r.onDC != null && r.offDC != null) ? +(r.onDC - r.offDC).toFixed(3) : '',
@@ -691,15 +723,15 @@ document.getElementById('btnXlsx').addEventListener('click', () => {
   const rawWs = XLSX.utils.json_to_sheet(rawRows);
   XLSX.utils.book_append_sheet(wb, rawWs, 'Raw Data');
 
-  XLSX.writeFile(wb, 'CP_Merged_' + new Date().toISOString().slice(0,10) + '.xlsx');
+  XLSX.writeFile(wb, 'CP_Merged_' + new Date().toISOString().slice(0,10) + tripFileSuffix() + '.xlsx');
 });
 
 document.getElementById('btnJson').addEventListener('click', () => {
-  const records = Array.from(merged.values());
+  const records = getTripRecords();
   const blob = new Blob([JSON.stringify(records, null, 2)], {type:'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'CP_Merged_' + new Date().toISOString().slice(0,10) + '.json';
+  a.download = 'CP_Merged_' + new Date().toISOString().slice(0,10) + tripFileSuffix() + '.json';
   a.click();
 });
 
@@ -762,7 +794,7 @@ function buildAppendixBodyHtml(records){
 }
 
 function getAppendixRecords(){
-  return Array.from(merged.values());
+  return getTripRecords();
 }
 
 document.getElementById('btnAppendix').addEventListener('click', async () => {
@@ -779,7 +811,7 @@ document.getElementById('btnAppendix').addEventListener('click', async () => {
   const blob = new Blob(['\ufeff', fullHtml], { type: 'application/msword' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'CP_Appendix_' + new Date().toISOString().slice(0,10) + '.doc';
+  a.download = 'CP_Appendix_' + new Date().toISOString().slice(0,10) + tripFileSuffix() + '.doc';
   a.click();
 });
 
@@ -803,7 +835,8 @@ document.getElementById('btnAppendixPdf').addEventListener('click', async () => 
 });
 
 document.getElementById('btnZip').addEventListener('click', async () => {
-  const records = Array.from(merged.values());
+  await fetchMissingCloudPhotos();
+  const records = getTripRecords();
   const withPhotos = records.filter(r => r.photos && r.photos.length);
   if (!withPhotos.length) return alert('ไม่มีรูปภาพในข้อมูลที่รวมไว้');
   const zip = new JSZip();
@@ -824,8 +857,259 @@ document.getElementById('btnZip').addEventListener('click', async () => {
   const blob = await zip.generateAsync({type:'blob'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'CP_Photos_' + new Date().toISOString().slice(0,10) + '.zip';
+  a.download = 'CP_Photos_' + new Date().toISOString().slice(0,10) + tripFileSuffix() + '.zip';
   a.click();
+});
+
+/* ================= Daily Report (same layout as the company's Daily Report: sections 1–7) ================= */
+const DR_TASKS = [
+  { key:'test_station', name:'Structure-to-Electrolyte Potential Measurement', short:'Structure to Electrolyte Potential' },
+  { key:'transformer',  name:'Transformer Rectifier Inspection (DC power source)', short:'Transformer Rectifier' },
+  { key:'bondbox',      name:'Bond box Inspection', short:'Bond box' },
+  { key:'decoupler',    name:'AC Mitigation Device Inspection (Including DC Decouple)', short:'AC Mitigation (DC Decoupler)' },
+  { key:'insjoint',     name:'Insulating Joint Inspection', short:'Insulating Joint' },
+  { key:'anode',        name:'Impressed Current System Anode Groundbeds', short:'Impressed Current Anode Groundbeds' },
+  { key:'sacrificial',  name:'Sacrificial Anode Inspection', short:'Sacrificial Anode', manual:true }
+];
+const DR_TODO = ['Structure-to-Electrolyte Potential Measurement','Transformer Rectifier Inspection (DC power source)','Bond box Inspection',
+  'AC Mitigation Device Inspection (Including DC Decouple)','Insulating Joint Inspection','Impressed Current System Anode Groundbeds','Sacrificial Anode Inspection'];
+
+function drLocalDate(ts){ return new Date(ts).toLocaleDateString('en-CA'); }
+function drPointKey(r){
+  switch (r.formType || 'test_station'){
+    case 'transformer': return r.equip;
+    case 'bondbox': return r.loc;
+    case 'decoupler': case 'insjoint': case 'anode': return r.tag;
+    default: return (r.asset || '') + '|' + (r.kp || r.location || '');
+  }
+}
+function drPointName(r){
+  switch (r.formType || 'test_station'){
+    case 'transformer': return r.equip;
+    case 'bondbox': return r.loc;
+    case 'decoupler': case 'insjoint': case 'anode': return r.tag;
+    default: return 'KP ' + (r.kp || r.location || '-');
+  }
+}
+/* unique points done per tab, cumulative up to (and including) the report date, inside the chosen trip */
+function drCounts(upToDate){
+  const sets = {};
+  getTripRecords().forEach(r => {
+    if (!r.timestamp || drLocalDate(r.timestamp) > upToDate) return;
+    const k = r.formType || 'test_station';
+    const pk = drPointKey(r);
+    if (!pk) return;
+    (sets[k] = sets[k] || new Set()).add(pk);
+  });
+  const out = {}; Object.keys(sets).forEach(k => out[k] = sets[k].size);
+  return out;
+}
+
+let drState = { units:{}, sacDone:'', meta:{ rev:'0', duration:'', site:'PTTEP (GPPP and Well Pad)', start:'', finish:'', tripTitle:'' } };
+function drPlanKey(){ const f = document.getElementById('tripFilter').value; return (f && f !== '__all__') ? f : '__all__'; }
+function drDocId(){ return drPlanKey().replace(/[\/\s]+/g, '_'); }
+
+async function drLoadPlan(){
+  drState = { units:{}, sacDone:'', meta:{ rev:'0', duration:'', site:'PTTEP (GPPP and Well Pad)', start:'', finish:'', tripTitle:'' } };
+  let data = null;
+  try { const s = localStorage.getItem('cpPlan_' + drDocId()); if (s) data = JSON.parse(s); } catch(e) {}
+  if (dbCloud && navigator.onLine) {
+    try { const snap = await dbCloud.collection('cp_plans').doc(drDocId()).get(); if (snap.exists) data = snap.data(); } catch(e) { console.warn('plan load failed', e); }
+  }
+  if (data) drState = { units: data.units || {}, sacDone: data.sacDone || '', meta: Object.assign(drState.meta, data.meta || {}) };
+}
+async function drSavePlan(){
+  drReadInputs();
+  const payload = { units: drState.units, sacDone: drState.sacDone, meta: drState.meta, trip: drPlanKey() };
+  try { localStorage.setItem('cpPlan_' + drDocId(), JSON.stringify(payload)); } catch(e) {}
+  if (dbCloud) {
+    try { await dbCloud.collection('cp_plans').doc(drDocId()).set(payload); alert('บันทึกแผน (Activity Unit) ของรอบนี้แล้ว'); }
+    catch(e) { alert('บันทึกขึ้นคลาวด์ไม่สำเร็จ (บันทึกในเครื่องนี้แล้ว): ' + e.message); }
+  } else alert('บันทึกในเครื่องนี้แล้ว (ยังไม่ได้เชื่อมคลาวด์)');
+}
+function drReadInputs(){
+  DR_TASKS.forEach(tk => {
+    const el = document.getElementById('dr-unit-' + tk.key);
+    if (el) drState.units[tk.key] = el.value.trim();
+  });
+  drState.sacDone = (document.getElementById('dr-sacdone') || {}).value || '';
+  const m = drState.meta;
+  m.rev = document.getElementById('dr-rev').value; m.duration = document.getElementById('dr-duration').value;
+  m.site = document.getElementById('dr-site').value; m.start = document.getElementById('dr-start').value;
+  m.finish = document.getElementById('dr-finish').value; m.tripTitle = document.getElementById('dr-triptitle').value;
+}
+
+function drDraftToday(date){
+  const dayRecs = getTripRecords().filter(r => r.timestamp && drLocalDate(r.timestamp) === date);
+  const lines = [];
+  DR_TASKS.forEach(tk => {
+    const rs = dayRecs.filter(r => (r.formType || 'test_station') === tk.key);
+    if (!rs.length) return;
+    if (tk.key === 'test_station') {
+      const byAsset = {};
+      rs.forEach(r => { (byAsset[r.asset || 'Others'] = byAsset[r.asset || 'Others'] || new Set()).add(drPointKey(r)); });
+      Object.keys(byAsset).forEach(a => lines.push(`Complete Structure to Electrolyte Potential inspection for ${a} (${byAsset[a].size} points)`));
+    } else {
+      const names = Array.from(new Set(rs.map(drPointName).filter(Boolean)));
+      lines.push(`Complete ${tk.short} Inspection (${names.length}): ${names.slice(0, 8).join(', ')}${names.length > 8 ? ', …' : ''}`);
+    }
+  });
+  return lines.map((l, i) => `${i + 1}. ${l}`).join('\n');
+}
+
+function drRender(){
+  const panel = document.getElementById('drPanel');
+  const today = new Date().toLocaleDateString('en-CA');
+  const prevDate = (document.getElementById('dr-date') || {}).value || today;
+  const tripName = drPlanKey() === '__all__' ? '' : tripLabel(drPlanKey());
+  const m = drState.meta;
+  const inp = 'style="width:100%;"';
+  panel.innerHTML = `
+    <h3 style="margin:0 0 6px;">📋 Daily Report ${tripName ? '— ' + escapeHtml(tripName) : ''}</h3>
+    <div style="color:var(--muted); font-size:12.5px; margin-bottom:12px;">
+      ตัวเลข “ทำแล้ว” นับจำนวน<b>จุดที่ไม่ซ้ำ</b>สะสมถึงวันที่เลือก ของรอบที่เลือกในตัวกรองด้านบน
+      ${tripName ? '' : '<br><b style="color:var(--warn);">⚠️ ตอนนี้เลือก “ทุกรอบ” อยู่ — ควรเลือกรอบเดียวก่อน ไม่งั้นจะนับรวมทุกรอบ</b>'}
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; margin-bottom:14px;">
+      <div><span class="field-label">วันที่ของรายงาน</span><input type="date" id="dr-date" value="${prevDate}" ${inp}></div>
+      <div><span class="field-label">ชื่อรอบบนหัวรายงาน</span><input type="text" id="dr-triptitle" value="${escapeHtml(m.tripTitle || tripName)}" placeholder="เช่น 2nd Trip" ${inp}></div>
+      <div><span class="field-label">Revision</span><input type="text" id="dr-rev" value="${escapeHtml(m.rev)}" ${inp}></div>
+      <div><span class="field-label">Work duration</span><input type="text" id="dr-duration" value="${escapeHtml(m.duration)}" placeholder="เช่น 5 days" ${inp}></div>
+      <div><span class="field-label">Work Site</span><input type="text" id="dr-site" value="${escapeHtml(m.site)}" ${inp}></div>
+      <div><span class="field-label">Planned Start date</span><input type="text" id="dr-start" value="${escapeHtml(m.start)}" placeholder="เช่น 5 Oct 2026" ${inp}></div>
+      <div><span class="field-label">Planned finish date</span><input type="text" id="dr-finish" value="${escapeHtml(m.finish)}" placeholder="เช่น 9 Oct 2026" ${inp}></div>
+    </div>
+    <h4 style="margin:6px 0;">2 – Overall Progress</h4>
+    <div class="tablewrap"><table>
+      <thead><tr><th>No</th><th>Task</th><th>Activity Unit (แผน)</th><th>Actual Work Done</th><th>%</th></tr></thead>
+      <tbody id="dr-rows"></tbody>
+    </table></div>
+    <div class="toolbar" style="margin-top:10px;">
+      <button class="btn" id="dr-saveplan">💾 บันทึกแผน Activity Unit ของรอบนี้</button>
+      <span style="color:var(--muted); font-size:12.5px;">กรอกครั้งเดียวต่อรอบ ใช้ซ้ำได้ทุกวัน</span>
+    </div>
+    <h4 style="margin:14px 0 6px;">3 – Today Activity <button class="btn" id="dr-regen" style="margin-left:8px;">🔄 ร่างใหม่จากข้อมูลที่จดในวันนั้น</button></h4>
+    <textarea id="dr-today" rows="5" style="width:100%;"></textarea>
+    <h4 style="margin:14px 0 6px;">4 – Planned Activity (วันถัดไป)</h4>
+    <textarea id="dr-planned" rows="2" style="width:100%;" placeholder="1. ..."></textarea>
+    <h4 style="margin:14px 0 6px;">5 – Area of Concern / Punch List</h4>
+    <textarea id="dr-concern" rows="3" style="width:100%;" placeholder="- ..."></textarea>
+    <h4 style="margin:14px 0 6px;">6 – Support Required</h4>
+    <textarea id="dr-support" rows="2" style="width:100%;">- N/A</textarea>
+    <div style="color:var(--muted); font-size:12.5px; margin-top:10px;">7 – รูปประกอบ: เลือกให้อัตโนมัติแท็บละ 1 รูป (รูปล่าสุดของวันนั้น) พร้อมคำบรรยาย</div>
+    <div class="toolbar" style="margin-top:12px;">
+      <button class="btn primary" id="dr-word">📄 Export Daily Report (Word)</button>
+      <button class="btn primary" id="dr-pdf">🖨️ Export Daily Report (PDF)</button>
+      <button class="btn" id="dr-close">ปิด</button>
+    </div>`;
+  document.getElementById('dr-today').value = drDraftToday(document.getElementById('dr-date').value);
+  drRenderRows();
+  document.getElementById('dr-date').onchange = () => { document.getElementById('dr-today').value = drDraftToday(document.getElementById('dr-date').value); drRenderRows(); };
+  document.getElementById('dr-regen').onclick = () => { document.getElementById('dr-today').value = drDraftToday(document.getElementById('dr-date').value); };
+  document.getElementById('dr-saveplan').onclick = drSavePlan;
+  document.getElementById('dr-close').onclick = () => { panel.style.display = 'none'; };
+  document.getElementById('dr-word').onclick = () => drExport('word');
+  document.getElementById('dr-pdf').onclick = () => drExport('pdf');
+}
+
+function drRenderRows(){
+  const date = document.getElementById('dr-date').value;
+  const counts = drCounts(date);
+  document.getElementById('dr-rows').innerHTML = DR_TASKS.map((tk, i) => {
+    const unitVal = drState.units[tk.key] || '';
+    const done = tk.manual ? (drState.sacDone || '0') : String(counts[tk.key] || 0);
+    const actualCell = tk.manual
+      ? `<input type="number" id="dr-sacdone" min="0" value="${escapeHtml(drState.sacDone)}" style="width:70px;"> (กรอกเอง — ไม่มีแท็บในแอป)`
+      : `<b>${done}</b>`;
+    return `<tr><td>${i + 1}</td><td style="font-family:var(--sans); white-space:normal;">${escapeHtml(tk.name)}</td>
+      <td><input type="number" id="dr-unit-${tk.key}" min="0" value="${escapeHtml(unitVal)}" style="width:80px;"></td>
+      <td id="dr-actual-${tk.key}" style="font-family:var(--sans);">${actualCell}</td>
+      <td id="dr-pct-${tk.key}"></td></tr>`;
+  }).join('');
+  const update = () => {
+    DR_TASKS.forEach(tk => {
+      const unit = parseFloat(document.getElementById('dr-unit-' + tk.key).value);
+      const done = tk.manual ? (parseFloat((document.getElementById('dr-sacdone') || {}).value) || 0) : (counts[tk.key] || 0);
+      const cell = document.getElementById('dr-actual-' + tk.key);
+      if (!tk.manual) cell.innerHTML = `<b>${done}</b>/${isNaN(unit) ? '–' : unit}`;
+      document.getElementById('dr-pct-' + tk.key).textContent = (!isNaN(unit) && unit > 0) ? Math.round(done / unit * 100) + '%' : '';
+    });
+  };
+  DR_TASKS.forEach(tk => document.getElementById('dr-unit-' + tk.key).oninput = update);
+  const sd = document.getElementById('dr-sacdone'); if (sd) sd.oninput = update;
+  update();
+}
+
+async function drExport(kind){
+  drReadInputs();
+  await fetchMissingCloudPhotos();
+  const date = document.getElementById('dr-date').value;
+  const counts = drCounts(date);
+  const m = drState.meta;
+  const dateFmt = new Date(date + 'T00:00:00').toLocaleDateString('en-GB', { day:'numeric', month:'short', year:'numeric' });
+  const font = 'font-family:Tahoma,Arial,sans-serif;';
+  const para = txt => String(txt || '').split('\n').filter(l => l.trim()).map(l => `<p style="${font} font-size:12px; margin:2px 0 2px 14px;">${escapeHtml(l)}</p>`).join('') || `<p style="${font} font-size:12px; margin:2px 0 2px 14px;">-</p>`;
+
+  const th = `style="border:1px solid #000; padding:4px; ${font} font-size:12px; background:#eee;"`;
+  const td = `style="border:1px solid #000; padding:4px; ${font} font-size:12px;"`;
+  const tdc = `style="border:1px solid #000; padding:4px; ${font} font-size:12px; text-align:center;"`;
+  const rows = DR_TASKS.map((tk, i) => {
+    const unit = drState.units[tk.key];
+    const done = tk.manual ? (drState.sacDone || 0) : (counts[tk.key] || 0);
+    const u = (unit === undefined || unit === '') ? '' : unit;
+    return `<tr><td ${tdc}>${i + 1}</td><td ${td}>${escapeHtml(tk.name)}</td><td ${tdc}>${escapeHtml(u)}</td><td ${tdc}>${u === '' ? done : done + '/' + u}</td></tr>`;
+  }).join('');
+
+  // section 7: one picture per tab — newest photo recorded on the report date
+  const dayRecs = getTripRecords().filter(r => r.timestamp && drLocalDate(r.timestamp) === date && r.photos && r.photos.length);
+  let pics = '';
+  DR_TASKS.forEach(tk => {
+    const rs = dayRecs.filter(r => (r.formType || 'test_station') === tk.key).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    if (!rs.length) return;
+    pics += `<div style="text-align:center; margin:14px 0; page-break-inside:avoid;"><img src="${rs[0].photos[0]}" style="width:380px; max-width:100%; height:auto;"><p style="${font} font-size:12px; margin:4px 0;"><b>${escapeHtml(tk.short)} Inspection${m.site ? ' @' + escapeHtml(m.site.split('(')[0].trim()) : ''}</b></p></div>`;
+  });
+
+  const body = `
+  <table style="width:100%; border-collapse:collapse;" border="1" cellpadding="6">
+    <tr><td style="text-align:center; ${font}"><b style="font-size:16px;">Daily Report</b><br><b>CP HEALTH CHECK 2026-2028</b><br>${escapeHtml(m.tripTitle ? '(' + m.tripTitle + ')' : '')}</td>
+    <td style="${font} font-size:12px; width:30%;">Date: ${escapeHtml(dateFmt)}<br>Revision: ${escapeHtml(m.rev)}</td></tr>
+  </table>
+  <p style="${font} font-size:13px;"><b>1 – TASK DESCRIPTION</b></p>
+  <p style="${font} font-size:12px; margin:2px 0 2px 14px;">Work Order:<br>To-do list (Field Work)</p>
+  ${DR_TODO.map((t, i) => `<p style="${font} font-size:12px; margin:0 0 0 30px;">${String.fromCharCode(97 + i)}. ${escapeHtml(t)}</p>`).join('')}
+  <p style="${font} font-size:13px;"><b>2 – OVERALL PROGRESS</b></p>
+  <p style="${font} font-size:12px; margin:2px 0 2px 14px;">Work duration: ${escapeHtml(m.duration)}<br>Work Site: ${escapeHtml(m.site)}<br>Planned Start date: ${escapeHtml(m.start)}<br>Planned finish date: ${escapeHtml(m.finish)}</p>
+  <table style="width:100%; border-collapse:collapse; margin-top:6px;" border="1" cellpadding="4">
+    <tr><th ${th}>No</th><th ${th}>Task</th><th ${th}>Activity Unit</th><th ${th}>Actual Work Done</th></tr>
+    ${rows}
+  </table>
+  <p style="${font} font-size:13px;"><b>3 – TODAY ACTIVITY</b></p>${para(document.getElementById('dr-today').value)}
+  <p style="${font} font-size:13px;"><b>4 – PLANNED ACTIVITY</b></p>${para(document.getElementById('dr-planned').value)}
+  <p style="${font} font-size:13px;"><b>5 – AREA OF CONCERN / PUNCH LIST</b></p>${para(document.getElementById('dr-concern').value)}
+  <p style="${font} font-size:13px;"><b>6 – SUPPORT REQUIRED</b></p>${para(document.getElementById('dr-support').value)}
+  <p style="${font} font-size:13px; page-break-before:always;"><b>7 – ATTACHMENT LIST / PICTURES</b></p>${pics || `<p style="${font} font-size:12px; color:#777;">(ไม่มีรูปที่จดในวันนี้)</p>`}`;
+
+  if (kind === 'word') {
+    const full = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>Daily Report</title></head><body>${body}</body></html>`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['﻿', full], { type:'application/msword' }));
+    a.download = 'DailyReport_' + date.replace(/-/g, '') + tripFileSuffix() + '.doc';
+    a.click();
+  } else {
+    const win = window.open('', '_blank');
+    if (!win) { alert('เบราว์เซอร์บล็อกป็อปอัป กรุณาอนุญาตแล้วลองใหม่'); return; }
+    win.document.write(`<html><head><meta charset="utf-8"><title>Daily Report ${date}</title></head><body>${body}</body></html>`);
+    win.document.close();
+    win.onload = () => setTimeout(() => win.print(), 400);
+  }
+}
+
+document.getElementById('btnDaily').addEventListener('click', async () => {
+  const panel = document.getElementById('drPanel');
+  await drLoadPlan();
+  panel.style.display = 'block';
+  drRender();
+  panel.scrollIntoView({ behavior:'smooth', block:'start' });
 });
 </script>
 </body>
