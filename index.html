@@ -155,6 +155,12 @@
       ⚠️ กรุณาตั้งชื่อผู้บันทึกก่อน ไปที่แท็บ “ตั้งค่า” ด้านล่าง
     </div>
 
+    <div class="card" style="margin-bottom:12px;">
+      <span class="label">🗓️ รอบการเก็บข้อมูล (Trip) — ทุกรายการที่บันทึกจะติดรอบนี้</span>
+      <select id="trip-select"></select>
+      <input type="text" id="trip-new" placeholder="พิมพ์ชื่อรอบใหม่ เช่น 2027 – รอบ 1" style="display:none;" />
+    </div>
+
     <div class="formSwitch" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px;">
       <button class="btn small formtab active" data-form="test_station" style="flex:1 1 30%; margin:0;">📊 Test Station</button>
       <button class="btn small formtab" data-form="transformer" style="flex:1 1 30%; margin:0;">⚡ Transformer</button>
@@ -593,6 +599,10 @@
     <div class="stat-grid">
       <div class="stat"><div class="num" id="statTotal">0</div><div class="lbl">รายการทั้งหมด</div></div>
       <div class="stat"><div class="num" id="statPending">0</div><div class="lbl">ยังไม่ Export</div></div>
+    </div>
+    <div class="card" style="margin-bottom:10px;">
+      <span class="label">กรองตามรอบ</span>
+      <select id="list-trip-filter"><option value="">ทุกรอบ</option></select>
     </div>
     <div class="card" id="listCard">
       <div class="empty">ยังไม่มีรายการที่บันทึก</div>
@@ -1538,6 +1548,11 @@ document.getElementById('btnSave').addEventListener('click', async () => {
     if (!rec.kp && !rec.location) { toast('⚠️ กรอก KP หรือตำแหน่งอย่างน้อย 1 ช่อง'); return; }
   }
 
+  const tripNow = getComboValue('trip-select','trip-new');
+  if (!tripNow) { toast('⚠️ เลือกรอบการเก็บข้อมูล (Trip) ก่อนบันทึก'); document.getElementById('trip-select').focus(); return; }
+  rec.trip = tripNow;
+  await rememberTrip(tripNow);
+
   await addRecord(rec);
   syncToCloud(rec);
   toast('✅ บันทึกแล้ว (' + (rec.kp || rec.equip || rec.loc || rec.tag) + ')');
@@ -1549,6 +1564,30 @@ document.getElementById('btnSave').addEventListener('click', async () => {
   refreshInsjointList();
   refreshAnodeList();
 });
+
+/* ---------- Trip (round) selector: remembered on this device, stamped on every record ---------- */
+const DEFAULT_TRIPS = ['2026 – รอบ 1', '2026 – รอบ 2', '2026 – รอบ 3'];
+async function loadTripList(){
+  const saved = await getSetting('trips', null);
+  const set = new Set(saved && saved.length ? saved : DEFAULT_TRIPS);
+  try { (await getAllRecords()).forEach(r => { if (r.trip) set.add(r.trip); }); } catch(e) {}
+  return Array.from(set).sort();
+}
+async function refreshTripSelect(selectValue){
+  const trips = await loadTripList();
+  populateComboOptions('trip-select', trips.map(t => ({ value: t, label: '' })), '— เลือกรอบ —');
+  const cur = selectValue !== undefined ? selectValue : await getSetting('currentTrip', '');
+  if (cur) setComboValue('trip-select', 'trip-new', cur);
+}
+async function rememberTrip(trip){
+  const trips = await loadTripList();
+  if (!trips.includes(trip)) { trips.push(trip); }
+  await setSetting('trips', trips);
+  await setSetting('currentTrip', trip);
+  await refreshTripSelect(trip);
+}
+setupCombo('trip-select', 'trip-new', async (v) => { if (v) await setSetting('currentTrip', v); });
+document.getElementById('list-trip-filter').addEventListener('change', () => renderList());
 
 function val(id){ return document.getElementById(id).value.trim(); }
 function numval(id){ const v = document.getElementById(id).value.trim(); return (v===''||v==='-') ? null : parseFloat(v); }
@@ -1585,9 +1624,16 @@ function switchTab(viewId){
 
 /* ---------- Records list ---------- */
 async function renderList(){
-  const records = (await getAllRecords()).sort((a,b)=> b.timestamp.localeCompare(a.timestamp));
-  document.getElementById('statTotal').textContent = records.length;
-  document.getElementById('statPending').textContent = records.filter(r=>!r.exported).length;
+  const allRecords = (await getAllRecords()).sort((a,b)=> b.timestamp.localeCompare(a.timestamp));
+  // trip filter dropdown (built from the trips that exist in the data)
+  const tripSel = document.getElementById('list-trip-filter');
+  const chosenTrip = tripSel.value;
+  const tripNames = Array.from(new Set(allRecords.map(r => r.trip || '__none__'))).sort();
+  tripSel.innerHTML = '<option value="">ทุกรอบ</option>' + tripNames.map(t => `<option value="${t}">${t === '__none__' ? 'ไม่ระบุรอบ' : t}</option>`).join('');
+  tripSel.value = tripNames.includes(chosenTrip) ? chosenTrip : '';
+  const records = tripSel.value ? allRecords.filter(r => (r.trip || '__none__') === tripSel.value) : allRecords;
+  document.getElementById('statTotal').textContent = allRecords.length;
+  document.getElementById('statPending').textContent = allRecords.filter(r=>!r.exported).length;
   const card = document.getElementById('listCard');
   if (records.length === 0) { card.innerHTML = '<div class="empty">ยังไม่มีรายการที่บันทึก</div>'; return; }
   card.innerHTML = '';
@@ -1752,6 +1798,7 @@ async function init(){
   if (RECORDED_BY) document.getElementById('s-name').value = RECORDED_BY;
   else document.getElementById('firstRunBanner').style.display = 'flex';
   updateReadout();
+  refreshTripSelect();
   refreshKpList();
   refreshEquipList();
   refreshBondboxList();
