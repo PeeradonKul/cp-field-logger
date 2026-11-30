@@ -171,6 +171,7 @@
         <option>16" Sinphuhorm Pipeline</option>
         <option>10" Production Flow Line PH3–PH5</option>
         <option>10" Production Flow Line PH4–PH5</option>
+        <option>10" Production Flow Line PH1</option>
         <option>Condensate Tank A</option>
         <option>Condensate Tank B</option>
         <option>Fire Water Tank</option>
@@ -871,6 +872,12 @@ const REF_STATIONS = {
     ['0','SPH4',1894602.752,254851.3367,'A'],['2','Road side',1892689.524,254512.8181,'A'],
     ['4','Road side',1891672.813,255446.6235,'A'],['5.915','SPH5',1890042.058,255878.1763,'A']
   ],
+  /* PH1 — new line (2nd trip 2026). UTM coordinates not available yet: add N/E here after surveying so GPS "nearest station" works. */
+  '10" Production Flow Line PH1': [
+    ['0','SPH1',null,null,'E'],['1','Road side',null,null,'A'],['2','Road side',null,null,'A'],
+    ['3','Road side',null,null,'A'],['4.15','Road side',null,null,'A'],['4.9','Road side',null,null,'A'],
+    ['5.9','Road side',null,null,'A'],['6.9','SPH4',null,null,'E']
+  ],
   'Condensate Tank A': [
     ['NE','Condensate A NE',1845228.83,262590.89,'A'],['SE','Condensate A SE',1845223.62,262589.94,'A'],
     ['SW','Condensate A SW',1845225.26,262583.83,'A'],['NW','Condensate A NW',1845230.51,262584.74,'A']
@@ -898,7 +905,8 @@ const REF_TRANSFORMERS = [
   { tag:'115-93-ES-001', kp:'63.175', location:'Beside firewater tank', structure:'Firewater tank', rating:'12 / 50' },
   { tag:'115-93-ES-002', kp:'63.175', location:'Beside control room', structure:'Condensate tank B', rating:'5 / 24' },
   { tag:'115-93-ES-003', kp:'63.175', location:'Beside control room', structure:'Condensate tank A', rating:'5 / 24' },
-  { tag:'115-93-ES-004', kp:'63.175', location:'Beside control room', structure:'GPP buried pipeline', rating:'34 / 50' }
+  { tag:'115-93-ES-004', kp:'63.175', location:'Beside control room', structure:'GPP buried pipeline', rating:'34 / 50' },
+  { tag:'112-ET-93-001', kp:'', location:'Well pad C', structure:'PH1 Pipeline from WPD to WPC', rating:'5 / 50' }
 ];
 
 /* ---------- Lat/Lon (WGS84, from device GPS) -> UTM Zone 48N meters ---------- */
@@ -1157,7 +1165,10 @@ const REF_DECOUPLER = [
   { tag:'20-DC-28650-B03 (U/G)', protected:'Isolating Flange', location:'Near Contaminate KERB4' },
   { tag:'80-DC-28628-B03 (U/G)', protected:'Isolating Flange', location:'Near Contaminate KERB1' },
   { tag:'80-DC-28620-B03 (U/G)', protected:'Isolating Flange', location:'Near Contaminate KERB1' },
-  { tag:'100-DC-28625-B03 (U/G)', protected:'Isolating Flange', location:'' }
+  { tag:'100-DC-28625-B03 (U/G)', protected:'Isolating Flange', location:'' },
+  /* PH1: real Tag No. not known yet — placeholder tag; replace with the real tag when available */
+  { tag:'PH1 0+000 (รอระบุ Tag)', protected:'Isolating Joint', location:'Production flow line PH1 0+000' },
+  { tag:'PH1 6+900 (รอระบุ Tag)', protected:'Isolating Joint', location:'Production flow line PH1 6+900' }
 ];
 let decouplerMap = {};
 
@@ -1203,7 +1214,10 @@ const REF_INSJOINT = [
   { tag:'100-DC-28625-B03 (U/G)', type:'Isolating Flange', location:'' },
   { tag:'GPP to PTTNGV', type:'Isolating Flange', location:'GPP to PTTNGV' },
   { tag:'Process Drain 4"', type:'Isolating Flange', location:'Process Drain tube to Close Drain header 4"' },
-  { tag:'Process Drain 3"', type:'Isolating Flange', location:'Process Drain tube to Close Drain header 3"' }
+  { tag:'Process Drain 3"', type:'Isolating Flange', location:'Process Drain tube to Close Drain header 3"' },
+  /* PH1: real Tag No. not known yet — placeholder tag; replace with the real tag when available */
+  { tag:'PH1 0+000 (รอระบุ Tag)', type:'Isolating Joint', location:'Production flow line PH1 0+000' },
+  { tag:'PH1 6+900 (รอระบุ Tag)', type:'Isolating Joint', location:'Production flow line PH1 6+900' }
 ];
 let insjointMap = {};
 
